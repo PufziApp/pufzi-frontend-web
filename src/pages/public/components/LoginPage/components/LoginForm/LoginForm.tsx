@@ -72,11 +72,6 @@ export const LoginForm = () => {
     }
 
     setFormErrors({})
-
-    console.log('Valid login data:', {
-      ...result.data,
-      rememberMe,
-    })
   }
 
   return (

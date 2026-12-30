@@ -17,7 +17,7 @@ import { PufziButton } from '../../../../../../components/PufziButton/PufziButto
 import { PufziFormSubtitle } from '../../../../../../components/PufziFormSubtitle/PufziFormSubtitle'
 import { PufziFormTitle } from '../../../../../../components/PufziFormTitle/PufziFormTitle'
 
-import type { RegisterFormData } from '../RegisterForm'
+import type { RegisterFormData } from '../../types/register-page.types'
 
 import { TicketFieldRow } from './TicketFieldRow'
 import { PufziBackButton } from './PufziBackButton'
