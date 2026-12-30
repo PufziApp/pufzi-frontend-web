@@ -6,12 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings=0",
     "preview": "vite preview",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:translations": "node scripts/check-translations.mjs",
+    "fix:translations": "node scripts/fix-translations.mjs",
     "prepare": "husky"
   },
   "dependencies": {
