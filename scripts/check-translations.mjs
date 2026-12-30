@@ -1,277 +1,239 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const TRANSLATIONS_DIRECTORY = path.resolve('public/locales')
+const TRANSLATIONS_DIRECTORY = fileURLToPath(new URL('../public/locales/', import.meta.url))
 
 const SOURCE_LANGUAGE = 'en'
+const REQUIRED_LANGUAGES = ['en', 'hu', 'ro']
 
-// --------------------------------------------------
-// Helpers
-// --------------------------------------------------
+const errors = []
+
+const addError = (message) => {
+  errors.push(message)
+}
+
+const isObject = (value) => {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
 
 const getDirectories = (directory) => {
-  if (!fs.existsSync(directory)) {
-    return []
-  }
-
   return fs
     .readdirSync(directory, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
-    .sort((a, b) => a.localeCompare(b))
+    .sort()
 }
 
 const getJsonFiles = (directory) => {
-  if (!fs.existsSync(directory)) {
-    return []
-  }
-
   return fs
     .readdirSync(directory, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
     .map((entry) => entry.name)
-    .sort((a, b) => a.localeCompare(b))
+    .sort()
 }
 
-const readJsonFile = (filePath) => {
+const readJsonFile = (filePath, label) => {
   try {
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'))
+    const content = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+
+    if (!isObject(content)) {
+      addError(`[${label}] Root value must be an object.`)
+      return null
+    }
+
+    return content
   } catch (error) {
-    console.error(`❌ Invalid JSON: ${filePath}`)
-    console.error(error.message)
-    process.exit(1)
+    addError(`[${label}] Cannot read JSON: ${error.message}`)
+    return null
   }
 }
 
-const sortObjectAlphabetically = (value) => {
-  if (Array.isArray(value)) {
-    return value.map(sortObjectAlphabetically)
-  }
+const getPlaceholders = (value) => {
+  const placeholders = [...value.matchAll(/\{\{\s*(-?\s*[^{}]+?)\s*\}\}/g)].map((match) =>
+    match[1].replace(/\s+/g, '')
+  )
 
-  if (value === null || typeof value !== 'object') {
-    return value
-  }
-
-  return Object.keys(value)
-    .sort((a, b) => a.localeCompare(b))
-    .reduce((sortedObject, key) => {
-      sortedObject[key] = sortObjectAlphabetically(value[key])
-
-      return sortedObject
-    }, {})
+  return [...new Set(placeholders)].sort()
 }
 
-const mergeMissingKeys = (source, target, namespace, language, parentPath = '') => {
-  let modified = false
-
-  for (const key of Object.keys(source)) {
+const validateValues = (object, label, parentPath = '') => {
+  for (const [key, value] of Object.entries(object)) {
     const fullKey = parentPath ? `${parentPath}.${key}` : key
 
-    if (!Object.prototype.hasOwnProperty.call(target, key)) {
-      // Dacă valoarea din source este obiect, creăm și structura.
-      if (source[key] !== null && typeof source[key] === 'object' && !Array.isArray(source[key])) {
-        target[key] = {}
-      } else {
-        target[key] = ''
-      }
-
-      console.log(`➕ [${language}/${namespace}] Missing key "${fullKey}" -> created`)
-
-      modified = true
-    }
-
-    if (source[key] !== null && typeof source[key] === 'object' && !Array.isArray(source[key])) {
-      if (target[key] === null || typeof target[key] !== 'object' || Array.isArray(target[key])) {
-        target[key] = {}
-
-        modified = true
-      }
-
-      if (mergeMissingKeys(source[key], target[key], namespace, language, fullKey)) {
-        modified = true
-      }
-    }
-  }
-
-  return modified
-}
-
-const writeJsonFile = (filePath, content) => {
-  const sortedContent = sortObjectAlphabetically(content)
-
-  fs.writeFileSync(filePath, `${JSON.stringify(sortedContent, null, 2)}\n`, 'utf8')
-}
-
-// --------------------------------------------------
-// Validation
-// --------------------------------------------------
-
-if (!fs.existsSync(TRANSLATIONS_DIRECTORY)) {
-  console.error('❌ Translation directory does not exist:')
-  console.error(TRANSLATIONS_DIRECTORY)
-  process.exit(1)
-}
-
-const languages = getDirectories(TRANSLATIONS_DIRECTORY)
-
-if (languages.length === 0) {
-  console.error('❌ No language folders found in public/locales.')
-  process.exit(1)
-}
-
-if (!languages.includes(SOURCE_LANGUAGE)) {
-  console.error(`❌ Source language "${SOURCE_LANGUAGE}" does not exist in public/locales.`)
-  process.exit(1)
-}
-
-console.log('')
-console.log(`🌍 Languages: ${languages.join(', ')}`)
-console.log(`📘 Source language: ${SOURCE_LANGUAGE}`)
-console.log('')
-
-// --------------------------------------------------
-// Find every namespace
-// --------------------------------------------------
-
-const allNamespaces = new Set()
-
-for (const language of languages) {
-  const languageDirectory = path.join(TRANSLATIONS_DIRECTORY, language)
-
-  const files = getJsonFiles(languageDirectory)
-
-  for (const file of files) {
-    allNamespaces.add(file)
-  }
-}
-
-const namespaces = [...allNamespaces].sort((a, b) => a.localeCompare(b))
-
-let filesWereModified = false
-
-// --------------------------------------------------
-// Ensure every namespace exists in every language
-// --------------------------------------------------
-
-for (const namespace of namespaces) {
-  const sourceFilePath = path.join(TRANSLATIONS_DIRECTORY, SOURCE_LANGUAGE, namespace)
-
-  if (!fs.existsSync(sourceFilePath)) {
-    console.warn(
-      `⚠️ Namespace "${namespace}" does not exist in source language "${SOURCE_LANGUAGE}".`
-    )
-
-    continue
-  }
-
-  const sourceTranslations = readJsonFile(sourceFilePath)
-
-  for (const language of languages) {
-    const languageDirectory = path.join(TRANSLATIONS_DIRECTORY, language)
-
-    const targetFilePath = path.join(languageDirectory, namespace)
-
-    // ----------------------------------------------
-    // Missing namespace file
-    // ----------------------------------------------
-
-    if (!fs.existsSync(targetFilePath)) {
-      console.log(`📄 Missing ${language}/${namespace} -> creating file`)
-
-      const emptyTranslations = {}
-
-      mergeMissingKeys(sourceTranslations, emptyTranslations, namespace, language)
-
-      writeJsonFile(targetFilePath, emptyTranslations)
-
-      filesWereModified = true
-
+    if (isObject(value)) {
+      validateValues(value, label, fullKey)
       continue
     }
 
-    // ----------------------------------------------
-    // Existing namespace
-    // ----------------------------------------------
-
-    const targetTranslations = readJsonFile(targetFilePath)
-
-    let fileWasModified = false
-
-    if (mergeMissingKeys(sourceTranslations, targetTranslations, namespace, language)) {
-      fileWasModified = true
+    if (typeof value !== 'string') {
+      addError(`[${label}] "${fullKey}" must be a string.`)
+      continue
     }
 
-    // ----------------------------------------------
-    // Alphabetical sorting
-    // ----------------------------------------------
-
-    const sortedTranslations = sortObjectAlphabetically(targetTranslations)
-
-    const currentContent = `${JSON.stringify(targetTranslations, null, 2)}\n`
-
-    const sortedContent = `${JSON.stringify(sortedTranslations, null, 2)}\n`
-
-    if (currentContent !== sortedContent) {
-      console.log(`🔤 Sorting ${language}/${namespace} alphabetically`)
-
-      fileWasModified = true
-    }
-
-    if (fileWasModified) {
-      writeJsonFile(targetFilePath, targetTranslations)
-
-      filesWereModified = true
+    if (value.trim().length === 0) {
+      addError(`[${label}] Empty translation: "${fullKey}".`)
     }
   }
 }
 
-// --------------------------------------------------
-// Also sort source language files
-// --------------------------------------------------
+const compareTranslations = (source, target, label, parentPath = '') => {
+  for (const [key, sourceValue] of Object.entries(source)) {
+    const fullKey = parentPath ? `${parentPath}.${key}` : key
 
-for (const namespace of getJsonFiles(path.join(TRANSLATIONS_DIRECTORY, SOURCE_LANGUAGE))) {
-  const filePath = path.join(TRANSLATIONS_DIRECTORY, SOURCE_LANGUAGE, namespace)
+    if (!Object.hasOwn(target, key)) {
+      addError(`[${label}] Missing key: "${fullKey}".`)
+      continue
+    }
 
-  const translations = readJsonFile(filePath)
+    const targetValue = target[key]
 
-  const sortedTranslations = sortObjectAlphabetically(translations)
+    if (isObject(sourceValue)) {
+      if (!isObject(targetValue)) {
+        addError(`[${label}] "${fullKey}" must be an object.`)
+        continue
+      }
 
-  const currentContent = `${JSON.stringify(translations, null, 2)}\n`
+      compareTranslations(sourceValue, targetValue, label, fullKey)
+      continue
+    }
 
-  const sortedContent = `${JSON.stringify(sortedTranslations, null, 2)}\n`
+    if (typeof sourceValue !== 'string') {
+      continue
+    }
 
-  if (currentContent !== sortedContent) {
-    console.log(`🔤 Sorting ${SOURCE_LANGUAGE}/${namespace} alphabetically`)
+    if (typeof targetValue !== 'string') {
+      continue
+    }
 
-    writeJsonFile(filePath, sortedTranslations)
+    const sourcePlaceholders = getPlaceholders(sourceValue)
+    const targetPlaceholders = getPlaceholders(targetValue)
 
-    filesWereModified = true
+    if (JSON.stringify(sourcePlaceholders) !== JSON.stringify(targetPlaceholders)) {
+      addError(
+        `[${label}] Placeholder mismatch in "${fullKey}". ` +
+          `Expected: ${sourcePlaceholders.join(', ') || 'none'}. ` +
+          `Found: ${targetPlaceholders.join(', ') || 'none'}.`
+      )
+    }
+  }
+
+  for (const key of Object.keys(target)) {
+    const fullKey = parentPath ? `${parentPath}.${key}` : key
+
+    if (!Object.hasOwn(source, key)) {
+      addError(`[${label}] Unexpected key: "${fullKey}".`)
+    }
   }
 }
 
-// --------------------------------------------------
-// Result
-// --------------------------------------------------
+const validateTranslations = () => {
+  if (!fs.existsSync(TRANSLATIONS_DIRECTORY)) {
+    addError('Translation directory does not exist.')
+    return
+  }
 
-console.log('')
+  const languages = getDirectories(TRANSLATIONS_DIRECTORY)
 
-if (filesWereModified) {
-  console.log('⚠️ Translation files were automatically updated.')
-  console.log('')
-  console.log('Review the empty translations and add the correct values.')
-  console.log('')
-  console.log('Then run:')
-  console.log('')
-  console.log('  git add public/locales')
-  console.log('  git commit -m "your message"')
-  console.log('')
-  console.log('To skip translation checks:')
-  console.log('')
-  console.log('  git commit -m "your message" --no-verify')
-  console.log('')
+  for (const language of REQUIRED_LANGUAGES) {
+    if (!languages.includes(language)) {
+      addError(`Missing language: "${language}".`)
+    }
+  }
 
-  process.exit(1)
+  for (const language of languages) {
+    if (!REQUIRED_LANGUAGES.includes(language)) {
+      addError(`Unexpected language: "${language}".`)
+    }
+  }
+
+  if (!languages.includes(SOURCE_LANGUAGE)) {
+    return
+  }
+
+  const sourceDirectory = path.join(TRANSLATIONS_DIRECTORY, SOURCE_LANGUAGE)
+  const sourceFiles = getJsonFiles(sourceDirectory)
+
+  if (sourceFiles.length === 0) {
+    addError(`No translation files found for "${SOURCE_LANGUAGE}".`)
+    return
+  }
+
+  if (!sourceFiles.includes('Common.json')) {
+    addError('Missing default namespace: "Common.json".')
+  }
+
+  const sourceTranslations = new Map()
+
+  for (const file of sourceFiles) {
+    const label = `${SOURCE_LANGUAGE}/${file}`
+    const content = readJsonFile(path.join(sourceDirectory, file), label)
+
+    if (content !== null) {
+      validateValues(content, label)
+      sourceTranslations.set(file, content)
+    }
+  }
+
+  for (const language of REQUIRED_LANGUAGES) {
+    if (language === SOURCE_LANGUAGE || !languages.includes(language)) {
+      continue
+    }
+
+    const languageDirectory = path.join(TRANSLATIONS_DIRECTORY, language)
+    const targetFiles = getJsonFiles(languageDirectory)
+
+    for (const file of sourceFiles) {
+      if (!targetFiles.includes(file)) {
+        addError(`[${language}] Missing namespace: "${file}".`)
+      }
+    }
+
+    for (const file of targetFiles) {
+      const label = `${language}/${file}`
+
+      if (!sourceFiles.includes(file)) {
+        addError(`[${language}] Unexpected namespace: "${file}".`)
+      }
+
+      const content = readJsonFile(path.join(languageDirectory, file), label)
+
+      if (content === null) {
+        continue
+      }
+
+      validateValues(content, label)
+
+      const source = sourceTranslations.get(file)
+
+      if (source !== undefined) {
+        compareTranslations(source, content, label)
+      }
+    }
+  }
+
+  console.log(`Languages: ${REQUIRED_LANGUAGES.join(', ')}`)
+  console.log(`Source language: ${SOURCE_LANGUAGE}`)
+  console.log(`Namespaces: ${sourceFiles.length}`)
+  console.log(`Expected translation files: ${sourceFiles.length * REQUIRED_LANGUAGES.length}`)
 }
 
-console.log('✅ Translation namespaces and keys are synchronized.')
-console.log('✅ Translation keys are alphabetically sorted.')
+try {
+  validateTranslations()
+} catch (error) {
+  addError(`Translation validation failed: ${error.message}`)
+}
+
+if (errors.length > 0) {
+  console.error('\nTranslation validation failed:\n')
+
+  for (const error of errors) {
+    console.error(`- ${error}`)
+  }
+
+  console.error(`\nFound ${errors.length} translation error(s).`)
+
+  process.exitCode = 1
+} else {
+  console.log('\nAll translations are valid.')
+}
