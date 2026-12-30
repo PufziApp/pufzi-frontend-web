@@ -1,4 +1,6 @@
 {
+  "files.eol": "\n",
+
   "eslint.validate": ["javascript", "javascriptreact", "typescript", "typescriptreact"],
   "eslint.run": "onType",
 

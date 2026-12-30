@@ -76,8 +76,6 @@ export const ClientRegisterForm = () => {
     }
 
     setFormErrors({})
-
-    console.log('Valid register data:', result.data)
   }
 
   return (

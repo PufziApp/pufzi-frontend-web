@@ -173,14 +173,10 @@ export const RegisterForm = () => {
 
       setFormErrors(errors)
 
-      console.log('Register validation errors:', errors)
-
       return
     }
 
     setFormErrors({})
-
-    console.log('Valid business register:', result.data)
   }
 
   return (
